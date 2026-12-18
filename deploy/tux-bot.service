@@ -1,0 +1,21 @@
+# Servizio systemd per far partire il bot da solo all'avvio del server
+# e riavviarlo se si ferma.
+# Prima di copiarlo sostituisci i tre valori segnati con MODIFICA
+# (systemd non accetta commenti sulla stessa riga dei valori).
+[Unit]
+Description=Tux Family Toolbux - bot Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# MODIFICA: l'utente Linux con cui lanci il bot
+User=UTENTE_LINUX
+# MODIFICA: la cartella "bot" sul server
+WorkingDirectory=/percorso/di/Tux/bot
+# MODIFICA: stesso percorso della cartella "bot" + /venv/bin/python
+ExecStart=/percorso/di/Tux/bot/venv/bin/python -m tux_bot
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
