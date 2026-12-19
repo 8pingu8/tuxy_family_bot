@@ -345,6 +345,22 @@ class Database:
             )
         return calendario
 
+    def scollega_utente(self, telegram_user_id: int) -> Calendario | None:
+        """Toglie l'utente dal suo calendario e basta: il calendario e tutti i suoi dati restano
+        dove sono (anche se non ha piu' membri), cosi' si puo' sempre tornare indietro con
+        /collegati CODICE. Restituisce il calendario lasciato, o None se non era collegato."""
+        with self._transazione() as conn:
+            riga = conn.execute(
+                """SELECT c.id, c.nome, c.codice_invito
+                   FROM membri m JOIN calendari c ON c.id = m.calendario_id
+                   WHERE m.telegram_user_id = ?""",
+                (telegram_user_id,),
+            ).fetchone()
+            if riga is None:
+                return None
+            conn.execute("DELETE FROM membri WHERE telegram_user_id = ?", (telegram_user_id,))
+        return Calendario(**riga)
+
     @staticmethod
     def _utente_collegato(conn: sqlite3.Connection, telegram_user_id: int) -> bool:
         return (

@@ -31,7 +31,7 @@ Nell'elenco NON devono comparire `.env`, `data/` né `venv/`. Devono esserci `.e
 Poi:
 ```bash
 git commit -m "Tuxy: primo commit"
-git remote add origin INDIRIZZO_DEL_REPOSITORY
+git remote add origin https://github.com/8pingu8/tuxy_family_bot.git
 git push -u origin main
 ```
 Al push GitHub ti chiede l'accesso (con l'indirizzo https si usa un token personale o il login del browser; con l'indirizzo git@ serve una chiave SSH sul Mac). Se non sai quale scegliere, il modo più semplice è installare GitHub CLI (`brew install gh`) e lanciare `gh auth login`, poi riprovare il push.

@@ -99,6 +99,35 @@ class TestComandi(unittest.TestCase):
         self.run_(bot.cmd_collegati(up, contesto(self.db, args=["ZZZZ-ZZZZ"])))
         self.assertIn("non valido", risposte(m)[0])
 
+    def test_esci_calendario_chiede_conferma_e_poi_scollega(self):
+        cal = self.db.crea_calendario("F", 1, "Anna")
+        ctx = contesto(self.db)
+        up, m = aggiornamento(1)
+        self.run_(bot.cmd_esci_calendario(up, ctx))
+        self.assertIn("Vuoi uscire", risposte(m)[0])
+        self.assertIn(cal.codice_leggibile, risposte(m)[0])
+        self.assertIsNotNone(self.db.calendario_di_utente(1))  # ancora dentro finche' non conferma
+
+        def tocca(dato):
+            msg = SimpleNamespace(chat_id=1, message_id=4, reply_text=AsyncMock())
+            q = SimpleNamespace(data=dato, from_user=SimpleNamespace(id=1), message=msg,
+                                answer=AsyncMock(), edit_message_text=AsyncMock())
+            self.run_(bot.bottone_esci_calendario(SimpleNamespace(callback_query=q, effective_user=q.from_user,
+                                                                  effective_message=msg), ctx))
+            return q, msg
+
+        tocca("ec:no")
+        self.assertIsNotNone(self.db.calendario_di_utente(1))
+        q, msg = tocca("ec:ok")
+        self.assertIsNone(self.db.calendario_di_utente(1))
+        self.assertIn(cal.codice_leggibile, risposte(msg)[0])
+        self.assertTrue(self.db.per_calendario(cal.id).calendario())  # il calendario esiste ancora
+
+    def test_esci_calendario_senza_calendario(self):
+        up, m = aggiornamento(5)
+        self.run_(bot.cmd_esci_calendario(up, contesto(self.db)))
+        self.assertIn("Non sei collegato", risposte(m)[0])
+
     def test_utente_non_autorizzato(self):
         up, m = aggiornamento(7)
         self.run_(bot.cmd_nuovo_calendario(up, contesto(self.db, permessi=[1, 2])))
@@ -837,10 +866,10 @@ class TestComandi(unittest.TestCase):
         self.assertEqual([[b.text for b in r] for r in tasti],
                          [["👨‍👩‍👧 Famiglia", "📝 Bozze"], ["🔑 Codice invito", "🔤 Sigle"],
                           ["🔁 Routine", "🛟 Soluzioni"], ["📋 Report mese", "🧒 Impegni bimbi"],
-                          ["🖨 Calendario PDF", "❓ Aiuto"], ["⬅️ Indietro"]])
+                          ["🖨 Calendario PDF", "❓ Aiuto"], ["🚪 Esci dal calendario", "⬅️ Indietro"]])
         for voce, atteso in [("🔁 Routine", "Nessuna routine"), ("📝 Bozze", "Non ci sono bozze"), ("🔑 Codice invito", "Codice invito"),
                              ("🔤 Sigle", "Tutte le sigle viste nei turni salvati sono spiegate"),
-                             ("❓ Aiuto", "Come si usa")]:
+                             ("❓ Aiuto", "Come si usa"), ("🚪 Esci dal calendario", "Vuoi uscire")]:
             self.assertIn(atteso, risposte(self._scrivi(1, voce, ctx))[0])
         m = self._scrivi(1, "⬅️ Indietro", ctx)
         self.assertEqual(risposte(m)[0], "Menu principale")

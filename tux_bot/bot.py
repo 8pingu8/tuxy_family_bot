@@ -16,6 +16,7 @@ from telegram import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     Update,
 )
 from telegram.ext import (
@@ -75,6 +76,7 @@ PULSANTE_REPORT = "📋 Report mese"
 PULSANTE_IMPEGNI_BIMBI = "🧒 Impegni bimbi"
 PULSANTE_STAMPA = "🖨 Calendario PDF"
 PULSANTE_AIUTO = "❓ Aiuto"
+PULSANTE_ESCI = "🚪 Esci dal calendario"
 PULSANTE_INDIETRO = "⬅️ Indietro"
 # I tre pulsanti delle viste, con la vista che aprono (g = giorno, s = settimana, m = mese).
 PULSANTI_VISTE = (("📅 Oggi", "g"), ("📆 Settimana", "s"), ("🗓 Mese", "m"))
@@ -143,7 +145,7 @@ COMANDI_MENU = [
     ("bozza", "Bozze dei turni da confermare"),
     ("conflitti", "Quando i bimbi restano senza nessuno"),
 ]
-# Fuori dall'elenco ma sempre utilizzabili se scritti: /aiuto /id /nuovo_calendario /collegati /codice_invito
+# Fuori dall'elenco ma sempre utilizzabili se scritti: /aiuto /id /nuovo_calendario /collegati /codice_invito /esci_calendario
 
 
 # ---------- utilità ----------
@@ -187,7 +189,7 @@ def _tastiera_persone(famiglia: dict[str, Persona]) -> ReplyKeyboardMarkup:
 def _e_pulsante(testo: str, famiglia: dict[str, Persona]) -> bool:
     etichette = [PULSANTE_FAMIGLIA, PULSANTE_ALTRO, PULSANTE_CONFLITTI, PULSANTE_BOZZE, PULSANTE_CODICE,
                  PULSANTE_SIGLE, PULSANTE_ROUTINE, PULSANTE_SOLUZIONI, PULSANTE_REPORT, PULSANTE_IMPEGNI_BIMBI,
-                 PULSANTE_STAMPA, PULSANTE_AIUTO, PULSANTE_INDIETRO]
+                 PULSANTE_STAMPA, PULSANTE_AIUTO, PULSANTE_ESCI, PULSANTE_INDIETRO]
     etichette += [e for e, _ in PULSANTI_VISTE] + [famiglia[r].pulsante for r in RUOLI]
     return _norm(testo) in {_norm(e) for e in etichette}
 
@@ -229,11 +231,14 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await update.message.reply_text(saluto, reply_markup=tastiera)
             await update.message.reply_text(AIUTO)
     else:
+        # Messaggio breve separato: AIUTO da solo e' ~4000 caratteri, aggiungerci il
+        # saluto supera il limite di 4096 di Telegram ("Message is too long").
         await update.message.reply_text(
             "Ciao, sono Tuxy! 🐧 Non sei ancora collegato a nessun calendario.\n"
             "• Se sei il primo genitore: /nuovo_calendario\n"
-            "• Se l'altro genitore l'ha già creato: /collegati CODICE\n\n" + AIUTO
+            "• Se l'altro genitore l'ha già creato: /collegati CODICE"
         )
+        await update.message.reply_text(AIUTO)
 
 
 async def cmd_aiuto(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -260,7 +265,8 @@ async def cmd_nuovo_calendario(update: Update, context: ContextTypes.DEFAULT_TYP
         cal = _db(context).crea_calendario(nome, utente.id, utente.full_name)
     except GiaCollegato:
         await update.message.reply_text(
-            "Sei già collegato a un calendario. Usa /codice_invito per rivedere il codice."
+            "Sei già collegato a un calendario. Usa /codice_invito per rivedere il codice.\n"
+            "Se hai sbagliato calendario, usa /esci_calendario."
         )
         return
     await update.message.reply_text(
@@ -284,7 +290,9 @@ async def cmd_collegati(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     try:
         cal = _db(context).collega_con_codice(" ".join(context.args), utente.id, utente.full_name)
     except GiaCollegato:
-        await update.message.reply_text("Sei già collegato a un calendario.")
+        await update.message.reply_text(
+            "Sei già collegato a un calendario. Se hai sbagliato, usa /esci_calendario."
+        )
         return
     except CodiceNonValido:
         await update.message.reply_text("Codice non valido. Controlla di averlo scritto giusto e riprova.")
@@ -318,6 +326,58 @@ async def _mostra_codice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def cmd_codice_invito(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _autorizzato(update, context):
         await _mostra_codice(update, context)
+
+
+# ---------- uscire da un calendario (per rimediare a uno sbagliato) ----------
+
+async def cmd_esci_calendario(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _autorizzato(update, context):
+        return
+    cal = _db(context).calendario_di_utente(update.effective_user.id)
+    if cal is None:
+        await update.message.reply_text(
+            "Non sei collegato a nessun calendario. Usa /nuovo_calendario oppure /collegati CODICE."
+        )
+        return
+    tastiera = InlineKeyboardMarkup([[
+        InlineKeyboardButton("Sì, esci", callback_data="ec:ok", style="danger"),
+        InlineKeyboardButton("No, resto", callback_data="ec:no"),
+    ]])
+    await update.message.reply_text(
+        f"Vuoi uscire dal calendario «{cal.nome}»?\n"
+        "Non cancello niente: il calendario e i suoi dati restano al loro posto "
+        f"e puoi rientrare con /collegati {cal.codice_leggibile}\n"
+        "Dopo l'uscita potrai crearne un altro o collegarti a quello dell'altro genitore.",
+        reply_markup=tastiera,
+    )
+
+
+async def bottone_esci_calendario(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not await _autorizzato(update, context):
+        await query.answer()
+        return
+    azione = query.data.split(":")[1]
+    if azione == "no":
+        await query.answer()
+        await query.edit_message_text("Ok, resti nel calendario.")
+        return
+    cal = _db(context).scollega_utente(query.from_user.id)
+    if cal is None:
+        await query.answer("Non sei collegato a nessun calendario.", show_alert=True)
+        await query.edit_message_text("Non sei collegato a nessun calendario.")
+        return
+    _azzera_stati(context)
+    log.info("L'utente %s è uscito dal calendario %s", query.from_user.id, cal.id)
+    await query.answer("Fatto!")
+    await query.edit_message_text(f"Sei uscito dal calendario «{cal.nome}».")
+    await query.message.reply_text(
+        "Ora puoi:\n"
+        "• creare un nuovo calendario: /nuovo_calendario\n"
+        "• collegarti a quello dell'altro genitore: /collegati CODICE\n"
+        f"• tornare in quello che hai lasciato: /collegati {cal.codice_leggibile}",
+        reply_markup=ReplyKeyboardRemove(),
+    )
 
 
 # ---------- foto della tabella ----------
@@ -743,7 +803,7 @@ def _tastiera_sottomenu() -> ReplyKeyboardMarkup:
             [KeyboardButton(PULSANTE_ROUTINE), KeyboardButton(PULSANTE_SOLUZIONI)],
             [KeyboardButton(PULSANTE_REPORT), KeyboardButton(PULSANTE_IMPEGNI_BIMBI)],
             [KeyboardButton(PULSANTE_STAMPA), KeyboardButton(PULSANTE_AIUTO)],
-            [KeyboardButton(PULSANTE_INDIETRO)],
+            [KeyboardButton(PULSANTE_ESCI), KeyboardButton(PULSANTE_INDIETRO)],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -2190,6 +2250,9 @@ async def _gestisci_testo(update: Update, context: ContextTypes.DEFAULT_TYPE, te
     if _norm(testo) == _norm(PULSANTE_AIUTO):
         await update.message.reply_text(AIUTO)
         return
+    if _norm(testo) == _norm(PULSANTE_ESCI):
+        await cmd_esci_calendario(update, context)
+        return
     for etichetta, vista in PULSANTI_VISTE:
         if _norm(testo) == _norm(etichetta):
             await _manda_vista(update, context, vista)
@@ -2259,6 +2322,8 @@ def costruisci_app(
     app.add_handler(CommandHandler("nuovo_calendario", cmd_nuovo_calendario))
     app.add_handler(CommandHandler("collegati", cmd_collegati))
     app.add_handler(CommandHandler("codice_invito", cmd_codice_invito))
+    app.add_handler(CommandHandler("esci_calendario", cmd_esci_calendario))
+    app.add_handler(CallbackQueryHandler(bottone_esci_calendario, pattern=r"^ec:(ok|no)$"))
     app.add_handler(CommandHandler("bozza", cmd_bozza))
     app.add_handler(CommandHandler("sigle", cmd_sigle))
     app.add_handler(CommandHandler("routine", cmd_routine))

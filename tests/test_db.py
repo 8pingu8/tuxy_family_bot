@@ -47,6 +47,22 @@ class TestDatabase(unittest.TestCase):
         with self.assertRaises(GiaCollegato):
             self.db.collega_con_codice(cal.codice_invito, 1, "Anna")
 
+    def test_scollega_utente_non_cancella_niente(self):
+        cal = self.db.crea_calendario("F", 1, "Anna")
+        self.db.collega_con_codice(cal.codice_invito, 2, "Luca")
+        self.assertEqual(self.db.scollega_utente(2).id, cal.id)
+        self.assertIsNone(self.db.calendario_di_utente(2))
+        self.assertEqual(self.db.calendario_di_utente(1).id, cal.id)
+        self.assertIsNone(self.db.scollega_utente(2))  # gia' fuori
+
+    def test_scollega_ultimo_membro_poi_si_rientra_col_codice(self):
+        cal = self.db.crea_calendario("Sbagliato", 1, "Anna")
+        self.db.scollega_utente(1)
+        nuovo = self.db.crea_calendario("Giusto", 1, "Anna")  # ora puo' crearne un altro
+        self.assertNotEqual(nuovo.id, cal.id)
+        self.db.scollega_utente(1)
+        self.assertEqual(self.db.collega_con_codice(cal.codice_leggibile, 1, "Anna").id, cal.id)
+
     def test_calendario_pieno(self):
         cal = self.db.crea_calendario("F", 1, "Anna")
         self.db.collega_con_codice(cal.codice_invito, 2, "Luca")
